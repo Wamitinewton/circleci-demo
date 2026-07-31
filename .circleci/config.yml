@@ -1,37 +1,50 @@
 version: 2.1
 
 jobs:
-  build-and-test:
-    docker:
-      - image: cimg/openjdk:17.0
+  build-and-deploy:
+    machine:
+      image: ubuntu-2204:current
+    resource_class: medium
     steps:
       - checkout
 
-      - restore_cache:
-          keys:
-            - maven-deps-v1-{{ checksum "pom.xml" }}
-            - maven-deps-v1-
+      - run:
+          name: Install gcloud CLI
+          command: |
+            curl https://sdk.cloud.google.com | bash > /dev/null
+            echo 'source /home/circleci/google-cloud-sdk/path.bash.inc' >> "$BASH_ENV"
 
       - run:
-          name: Download dependencies
-          command: mvn dependency:go-offline -B
-
-      - save_cache:
-          paths:
-            - ~/.m2
-          key: maven-deps-v1-{{ checksum "pom.xml" }}
+          name: Authenticate to Google Cloud and configure Docker
+          command: |
+            echo "$GCLOUD_SERVICE_KEY" | base64 -d > /tmp/gcp-key.json
+            gcloud auth activate-service-account --key-file=/tmp/gcp-key.json --project="$GCP_PROJECT_ID"
+            gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+            echo "export IMAGE=us-central1-docker.pkg.dev/${GCP_PROJECT_ID}/hello-world/hello-world" >> "$BASH_ENV"
 
       - run:
-          name: Run tests
-          command: mvn -B test
+          name: Build and push image
+          command: |
+            docker build -t "${IMAGE}:${CIRCLE_BUILD_NUM}" -t "${IMAGE}:latest" .
+            docker push "${IMAGE}:${CIRCLE_BUILD_NUM}"
+            docker push "${IMAGE}:latest"
 
-      - store_test_results:
-          path: target/surefire-reports
-
-      - store_artifacts:
-          path: target/surefire-reports
+      - run:
+          name: Update GitOps infra repo
+          command: |
+            git clone "https://${GITHUB_TOKEN}@github.com/${GITHUB_ORG}/circleci-demo-infra.git" /tmp/infra
+            cd /tmp/infra
+            sed -i "s|image: .*hello-world:.*|image: ${IMAGE}:${CIRCLE_BUILD_NUM}|" apps/hello-world/deployment.yaml
+            git config user.email "circleci@gitops-test.local"
+            git config user.name "CircleCI"
+            git add apps/hello-world/deployment.yaml
+            git commit -m "ci: update hello-world image to build ${CIRCLE_BUILD_NUM}" || echo "No changes to commit"
+            git push
 
 workflows:
-  build-and-test-workflow:
+  build-deploy:
     jobs:
-      - build-and-test
+      - build-and-deploy:
+          filters:
+            branches:
+              only: master
