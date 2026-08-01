@@ -9,12 +9,6 @@ jobs:
       - checkout
 
       - run:
-          name: Install gcloud CLI
-          command: |
-            curl https://sdk.cloud.google.com | bash > /dev/null
-            echo 'source /home/circleci/google-cloud-sdk/path.bash.inc' >> "$BASH_ENV"
-
-      - run:
           name: Authenticate to Google Cloud and configure Docker
           command: |
             echo "$GCLOUD_SERVICE_KEY" | base64 -d > /tmp/gcp-key.json
